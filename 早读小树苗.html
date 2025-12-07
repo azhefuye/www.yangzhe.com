@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>朗读养小树 - 声音互动工具</title>
+    <style>
+        /* 1. 页面基础样式 */
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f0f8ff; /* 淡蓝色背景 */
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            color: #333;
+        }
+
+        /* 2. 主容器样式 */
+        .container {
+            background: white;
+            padding: 40px;
+            border-radius: 20px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+            text-align: center;
+            width: 90%;
+            max-width: 500px;
+        }
+
+        h1 {
+            color: #2e8b57; /* 海洋绿 */
+            margin-bottom: 10px;
+        }
+
+        p {
+            color: #666;
+            margin-bottom: 30px;
+        }
+
+        /* 3. 小树展示区域 */
+        .tree-stage {
+            font-size: 150px;
+            height: 180px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.5s ease;
+            user-select: none;
+            /* 只有在声音大时才会有轻微跳动效果 */
+        }
+        
+        .growing {
+            animation: pulse 0.5s infinite alternate;
+        }
+
+        @keyframes pulse {
+            from { transform: scale(1); }
+            to { transform: scale(1.1); }
+        }
+
+        /* 4. 进度条样式 */
+        .progress-container {
+            width: 100%;
+            height: 30px;
+            background-color: #e0e0e0;
+            border-radius: 15px;
+            overflow: hidden;
+            margin: 20px 0;
+            position: relative;
+        }
+
+        .progress-bar {
+            height: 100%;
+            width: 0%;
+            background: linear-gradient(90deg, #76c7c0, #2e8b57);
+            transition: width 0.1s linear;
+            border-radius: 15px;
+        }
+
+        .progress-text {
+            position: absolute;
+            width: 100%;
+            top: 0;
+            left: 0;
+            line-height: 30px;
+            font-weight: bold;
+            color: white;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.3);
+        }
+
+        /* 5. 按钮和控制区 */
+        button {
+            background-color: #ff6b6b;
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            font-size: 18px;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: background 0.3s;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+
+        button:hover {
+            background-color: #ff5252;
+        }
+
+        button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+
+        .controls {
+            margin-top: 20px;
+            font-size: 14px;
+            color: #888;
+        }
+        
+        input[type="range"] {
+            vertical-align: middle;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>🌱 朗读养小树</h1>
+        <p>大声朗读，给小树注入能量吧！</p>
+
+        <div id="treeDisplay" class="tree-stage">🌱</div>
+
+        <div class="progress-container">
+            <div id="progressBar" class="progress-bar"></div>
+            <div id="progressText" class="progress-text">能量值: 0%</div>
+        </div>
+
+        <div id="statusMessage" style="height: 30px; color: #2e8b57; font-weight: bold;"></div>
+
+        <button id="startBtn" onclick="startListening()">🎙️ 开始早读</button>
+
+        <div class="controls">
+            <label for="sensitivity">麦克风灵敏度: </label>
+            <input type="range" id="sensitivity" min="10" max="100" value="30">
+            <span>(越左越容易)</span>
+        </div>
+    </div>
+
+    <script>
+        let audioContext;
+        let analyser;
+        let microphone;
+        let javascriptNode;
+        let isRunning = false;
+        let energy = 0; // 当前能量值 0-100
+        const maxEnergy = 100;
+        
+        // 获取DOM元素
+        const treeDisplay = document.getElementById('treeDisplay');
+        const progressBar = document.getElementById('progressBar');
+        const progressText = document.getElementById('progressText');
+        const statusMsg = document.getElementById('statusMessage');
+        const startBtn = document.getElementById('startBtn');
+        const sensitivitySlider = document.getElementById('sensitivity');
+
+        async function startListening() {
+            if (isRunning) return;
+
+            try {
+                // 1. 请求麦克风权限
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                
+                // 2. 创建音频上下文
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                analyser = audioContext.createAnalyser();
+                microphone = audioContext.createMediaStreamSource(stream);
+                
+                // 3. 连接节点：麦克风 -> 分析器
+                microphone.connect(analyser);
+                analyser.fftSize = 512;
+                
+                // 4. 开始分析循环
+                isRunning = true;
+                startBtn.innerText = "正在监听朗读...";
+                startBtn.disabled = true;
+                startBtn.style.backgroundColor = "#2e8b57"; // 变绿
+                statusMsg.innerText = "请大声朗读！";
+                
+                detectVolume();
+
+            } catch (err) {
+                alert("无法获取麦克风权限，请确保您允许了权限或使用HTTPS/本地环境。错误：" + err);
+                console.error(err);
+            }
+        }
+
+        function detectVolume() {
+            if (!isRunning) return;
+
+            // 创建数据数组
+            const bufferLength = analyser.frequencyBinCount;
+            const dataArray = new Uint8Array(bufferLength);
+            
+            // 获取频率数据
+            analyser.getByteFrequencyData(dataArray);
+
+            // 计算平均音量
+            let sum = 0;
+            for(let i = 0; i < bufferLength; i++) {
+                sum += dataArray[i];
+            }
+            let average = sum / bufferLength;
+
+            // 获取用户设置的灵敏度阈值 (值越小越灵敏，因为比较的是 inputs)
+            // 这里逻辑反转一下：滑块值(10-100)作为“达标门槛”
+            // 如果平均音量 > 门槛，则生长
+            let threshold = sensitivitySlider.value;
+
+            // 逻辑判断
+            if (average > threshold) {
+                // 声音够大，增加能量
+                energy += 0.2; // 生长速度，可以改大改小
+                treeDisplay.classList.add('growing'); // 添加跳动动画
+                statusMsg.innerText = "能量收集中...✨";
+            } else {
+                // 声音太小
+                treeDisplay.classList.remove('growing');
+                statusMsg.innerText = "声音太小啦，大声一点！";
+            }
+
+            // 限制能量范围
+            if (energy > maxEnergy) energy = maxEnergy;
+            
+            // 更新UI
+            updateUI();
+
+            // 循环调用
+            if (energy < maxEnergy) {
+                requestAnimationFrame(detectVolume);
+            } else {
+                gameSuccess();
+            }
+        }
+
+        function updateUI() {
+            // 更新进度条
+            const percentage = Math.floor(energy);
+            progressBar.style.width = percentage + "%";
+            progressText.innerText = "能量值: " + percentage + "%";
+
+            // 根据能量值切换小树形态
+            if (percentage < 33) {
+                treeDisplay.innerText = "🌱"; // 种子/幼苗
+            } else if (percentage < 66) {
+                treeDisplay.innerText = "🌿"; // 小树
+            } else {
+                treeDisplay.innerText = "🌳"; // 大树
+            }
+        }
+
+        function gameSuccess() {
+            isRunning = false;
+            treeDisplay.classList.remove('growing');
+            statusMsg.innerText = "恭喜！小树已经长成大树啦！🎉";
+            startBtn.innerText = "再玩一次";
+            startBtn.disabled = false;
+            startBtn.style.backgroundColor = "#ff6b6b";
+            startBtn.onclick = resetGame;
+        }
+
+        function resetGame() {
+            energy = 0;
+            updateUI();
+            statusMsg.innerText = "";
+            startBtn.onclick = startListening;
+            startListening(); // 重新开始
+        }
+    </script>
+</body>
+</html>
